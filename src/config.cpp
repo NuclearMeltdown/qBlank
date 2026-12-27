@@ -44,9 +44,10 @@ const char* LanguageName(int i) {
 }
 
 const char* ScaleFilterName(int i) {
-  static const char* names[5] = {"Nearest Neighbor", "Bilinear", "Bicubic", "Lanczos3",
-                                 "Sharp Bilinear"};
-  return names[Pick(i, 5)];
+  static const char* names[8] = {"Nearest Neighbor", "Bilinear", "Bicubic", "Lanczos3",
+                                 "Sharp Bilinear", "Catmull-Rom", "FSR 1 EASU",
+                                 "FSR 1 EASU + RCAS"};
+  return names[Pick(i, 8)];
 }
 
 const char* DeinterlaceName(int i) {
@@ -409,23 +410,29 @@ const char* OsdCornerName(int i) {
 // Kept to a line or two on purpose: the label already says what it is, the
 // tooltip only has to say when you would want it.
 const char* ScaleFilterHelp(int i) {
-  static const char* de[5] = {
+  static const char* de[8] = {
       "Harte Pixelkanten. Retro-Konsolen, zusammen mit Integer-Skalierung.",
       "Weich und neutral. Standard für moderne Quellen.",
       "Catmull-Rom. Schärfer als bilinear, leichte Überschwinger an Kanten.",
       "Schärfste Wahl. Gut für HD, erzeugt bei Pixelgrafik Halos.",
       "Wie Nearest, aber ohne ungleich breite Pixel bei krummen Faktoren. Mit "
       "Quelle die Integer-Optik, bis zum Fensterrand.",
+      "Catmull-Rom-Interpolation mit 4×4 Proben. Entspricht dem bisherigen Bikubisch-Filter.",
+      "AMD FidelityFX FSR 1 EASU: kantenadaptive Rekonstruktion in einem GPU-Pass. Ohne RCAS.",
+      "AMD EASU mit anschließendem RCAS. Die Schärfe nutzt den vorhandenen Regler.",
   };
-  static const char* en[5] = {
+  static const char* en[8] = {
       "Hard pixel edges. For retro consoles, paired with integer scaling.",
       "Soft and neutral. The default for modern sources.",
       "Catmull-Rom. Sharper than bilinear, slight overshoot at edges.",
       "Sharpest option. Good for HD, produces halos on pixel art.",
       "Like nearest, but without unevenly wide pixels at odd scale factors. "
       "With Source, the integer look all the way to the window edge.",
+      "Catmull-Rom interpolation with 4×4 taps. Same kernel as the existing Bicubic filter.",
+      "AMD FidelityFX FSR 1 EASU: edge-adaptive reconstruction in one GPU pass. No RCAS.",
+      "AMD EASU followed by RCAS. Sharpness uses the existing slider.",
   };
-  i = Pick(i, 5);
+  i = Pick(i, 8);
   return T(de[i], en[i]);
 }
 
@@ -738,8 +745,8 @@ Profile ReadProfile(const json::Value& v) {
   p.capture.format = ReadFormat(c["format"]);
 
   const json::Value& i = v["image"];
-  p.image.filter = ReadEnum<ScaleFilter>(i, "filter", 5, ScaleFilter::Bilinear);
-  p.image.sharpen = (float)Clamp(i["sharpen"].AsNumber(0.0), 0.0, 1.0);
+  p.image.filter = ReadEnum<ScaleFilter>(i, "filter", 8, ScaleFilter::Bilinear);
+  p.image.sharpen = (float)Clamp(i["sharpen"].AsNumber(0.25), 0.0, 1.0);
   p.image.brightness = (float)Clamp(i["brightness"].AsNumber(0.0), -1.0, 1.0);
   p.image.contrast = (float)Clamp(i["contrast"].AsNumber(1.0), 0.0, 2.0);
   p.image.saturation = (float)Clamp(i["saturation"].AsNumber(1.0), 0.0, 2.0);

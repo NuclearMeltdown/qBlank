@@ -94,6 +94,8 @@ class D3D11Passes : public RenderPasses {
                        int outHeight, int historyWrite) override;
   void ScaleToScreen(const ScaleParams& params, int x, int y, int width, int height) override;
   bool Deliver(PassImage target, int width, int height, const ScaleParams& params) override;
+  bool DeliverRcas(PassImage source, PassImage target, int width, int height,
+                   const ScaleParams& params) override;
   void RebuildGrid(const ScaleParams& params, int rowsPerLine, const int* stages,
                    int count) override;
   bool BeginUiLayer(int width, int height) override;
@@ -1072,6 +1074,11 @@ void D3D11Passes::UseGrid(ScaleParams* params) const {
 
 void D3D11Passes::ScaleToScreen(const ScaleParams& params, int x, int y, int width, int height) {
   ID3D11DeviceContext* dc = NativeContext(*display_);
+  const bool rcas = params.filter == kRcasFilter;
+  const PassImage scratch = PassImage::FsrScratchHalf;
+  ID3D11ShaderResourceView* input = rcas ? delivery_[DeliveryIndex(scratch)].srv.Get()
+                                         : intermediateSrv_.Get();
+  if (!input) return;
 
   ScaleCB sc = {};
   sc.params = params;
@@ -1104,7 +1111,7 @@ void D3D11Passes::ScaleToScreen(const ScaleParams& params, int x, int y, int wid
   dc->RSSetViewports(1, &vp);
 
   ID3D11ShaderResourceView* scaleSrv[] = {
-      intermediateSrv_.Get(), sc.params.grid[1] > 0 ? gridSrv_[0].Get() : nullptr};
+      input, !rcas && sc.params.grid[1] > 0 ? gridSrv_[0].Get() : nullptr};
   dc->PSSetShaderResources(0, 2, scaleSrv);
   ID3D11SamplerState* samplers[] = {sampPoint_.Get(), sampLinear_.Get()};
   dc->PSSetSamplers(0, 2, samplers);
@@ -1168,6 +1175,48 @@ bool D3D11Passes::Deliver(PassImage target, int width, int height, const ScalePa
   dc->OMSetBlendState(blendOpaque_.Get(), blendFactor, 0xFFFFFFFF);
   dc->Draw(3, 0);
 
+  ID3D11ShaderResourceView* none[] = {nullptr, nullptr};
+  dc->PSSetShaderResources(0, 2, none);
+  return true;
+}
+
+bool D3D11Passes::DeliverRcas(PassImage source, PassImage target, int width, int height,
+                              const ScaleParams& params) {
+  if (!intermediate_ || source == target || !EnsureDelivery(width, height, target)) return false;
+  ID3D11ShaderResourceView* input = delivery_[DeliveryIndex(source)].srv.Get();
+  if (!input) return false;
+
+  ID3D11DeviceContext* dc = NativeContext(*display_);
+  ScaleCB sc = {};
+  sc.params = params;
+  UseGrid(&sc.params);
+  D3D11_MAPPED_SUBRESOURCE mapped = {};
+  if (SUCCEEDED(dc->Map(cbScale_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+    memcpy(mapped.pData, &sc, sizeof(sc));
+    dc->Unmap(cbScale_.Get(), 0);
+  }
+
+  ID3D11RenderTargetView* rtv[] = {delivery_[DeliveryIndex(target)].rtv.Get()};
+  dc->OMSetRenderTargets(1, rtv, nullptr);
+  D3D11_VIEWPORT vp = {};
+  vp.Width = (float)width;
+  vp.Height = (float)height;
+  vp.MaxDepth = 1.0f;
+  dc->RSSetViewports(1, &vp);
+  dc->IASetInputLayout(nullptr);
+  dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  dc->VSSetShader(vs_.Get(), nullptr, 0);
+  dc->PSSetShader(psScale_.Get(), nullptr, 0);
+  ID3D11ShaderResourceView* srv[] = {input, nullptr};
+  dc->PSSetShaderResources(0, 2, srv);
+  ID3D11SamplerState* samplers[] = {sampPoint_.Get(), sampLinear_.Get()};
+  dc->PSSetSamplers(0, 2, samplers);
+  ID3D11Buffer* cbs[] = {cbScale_.Get()};
+  dc->PSSetConstantBuffers(0, 1, cbs);
+  dc->RSSetState(raster_.Get());
+  const float blendFactor[4] = {0, 0, 0, 0};
+  dc->OMSetBlendState(blendOpaque_.Get(), blendFactor, 0xFFFFFFFF);
+  dc->Draw(3, 0);
   ID3D11ShaderResourceView* none[] = {nullptr, nullptr};
   dc->PSSetShaderResources(0, 2, none);
   return true;

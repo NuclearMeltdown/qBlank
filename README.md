@@ -82,7 +82,7 @@ code does and what was measured. This page is the list.
 - 1.7–2.4 s from wrong to confirmed. **F7** searches by hand.
 
 **Picture** · [wiki](../../wiki/Scaling-and-sharpening)
-- Nearest, bilinear, Catmull-Rom, Lanczos3, sharp-bilinear.
+- Nearest, bilinear, bicubic/Catmull-Rom, Lanczos3, sharp-bilinear, AMD FSR 1 EASU and EASU + RCAS.
 - Contrast adaptive sharpening; brightness, contrast, saturation, hue.
 - Aspect override, integer scaling, square pixels, quarter turns, line doubling for 240p and 288p.
 - **Native pixel grid**: one output pixel per console pixel, where the card samples a line 720 times and a SNES drew 256. The grid is measured from the picture; on analogue sources each pixel is rebuilt from the card's blurred samples and cleaned up. Without a width set, qBlank notices pixel art and suggests one.

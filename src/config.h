@@ -20,7 +20,16 @@ namespace cap {
 
 enum class Theme { Dark, Light, System };
 
-enum class ScaleFilter { Nearest, Bilinear, Bicubic, Lanczos3, SharpBilinear };
+enum class ScaleFilter {
+  Nearest,
+  Bilinear,
+  Bicubic,
+  Lanczos3,
+  SharpBilinear,
+  CatmullRom,
+  FsrEasu,
+  FsrEasuRcas,
+};
 
 // Which field of an interlaced frame is the earlier one. Analogue capture cards
 // routinely describe their format with a plain VIDEOINFOHEADER, which has no
@@ -455,7 +464,7 @@ struct CropForFormat {
 
 struct ImageSettings {
   ScaleFilter filter = ScaleFilter::Bilinear;
-  float sharpen = 0.0f;  // 0..1, contrast-adaptive sharpening applied after scaling
+  float sharpen = 0.25f;  // 0..1, contrast-adaptive sharpening applied after scaling
 
   // The four knobs every capture program has. Ours are in the shader rather
   // than on the card, and that is the whole point: the card's own set is

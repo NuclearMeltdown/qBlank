@@ -127,6 +127,7 @@ add_executable(qBlank WIN32
   src/render/render_passes.cpp
   src/render/still_copy.cpp
   src/render/render_passes_win32.cpp
+  src/render/fsr1_constants.cpp
   src/render/video_renderer.cpp
   src/ui/file_dialog.cpp
   src/ui/file_dialog_win32.cpp
@@ -258,9 +259,12 @@ foreach(shader IN LISTS qblank_shaders)
   list(GET parts 4 profile)
   add_custom_command(
     OUTPUT "${shader_dir}/${file}.dxbc"
-    COMMAND "${QBLANK_FXC}" /nologo /T ${profile} /E main /O3 /Ges
+    COMMAND "${QBLANK_FXC}" /nologo /I "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_fsr1"
+            /T ${profile} /E main /O3 /Ges
             /Fo "${shader_dir}/${file}.dxbc" "${shader_dir}/${file}.hlsl"
     DEPENDS "${shader_dir}/${file}.hlsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_fsr1/ffx_a.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_fsr1/ffx_fsr1.h"
     COMMENT "Compiling ${file} for Direct3D 11"
     VERBATIM)
   list(APPEND dxbc_files "${shader_dir}/${file}.dxbc")
@@ -357,9 +361,12 @@ if(qblank_vulkan_ready)
     endif()
     add_custom_command(
       OUTPUT "${shader_dir}/${file}.spv"
-      COMMAND "${QBLANK_DXC}" ${qblank_dxc_flags} -T ${profile} ${stage_flags}
+      COMMAND "${QBLANK_DXC}" ${qblank_dxc_flags} -I "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_fsr1"
+              -T ${profile} ${stage_flags}
               "${shader_dir}/${file}.hlsl" -Fo "${shader_dir}/${file}.spv"
       DEPENDS "${shader_dir}/${file}.hlsl"
+              "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_fsr1/ffx_a.h"
+              "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_fsr1/ffx_fsr1.h"
       COMMENT "Compiling ${file} to SPIR-V"
       VERBATIM)
     list(APPEND spirv_files "${shader_dir}/${file}.spv")

@@ -1,5 +1,6 @@
 # Build output. Everyone builds their own with build.bat, or takes a release.
 build/
+/dist/
 /qBlank.exe
 /qblank_vcam.dll
 # Written out of the exe when the camera is installed; the hash is per build.
@@ -38,3 +39,7 @@ compile_commands.json
 # Python helper leftovers in tools/
 __pycache__/
 *.pyc
+
+# Project-local build tools downloaded for local builds; do not vendor binaries.
+/tools/ninja/
+/tools/cmake/

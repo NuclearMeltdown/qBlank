@@ -6,6 +6,7 @@
 
 #include "i18n.h"
 #include "render/display.h"
+#include "render/fsr1_constants.h"
 #include "render/shared_frames.h"
 namespace cap {
 
@@ -246,19 +247,31 @@ bool VideoRenderer::RenderDelivery(PassImage target) {
   const int height = own ? recordHeight_ : deliveryHeight_;
   if (width <= 0 || height <= 0) return false;
   const bool half = HalfImage(target);
+  const bool easuResize = !own && deliveryResize() &&
+                          (deliveryFilter_ == (int)ScaleFilter::FsrEasu ||
+                           deliveryFilter_ == (int)ScaleFilter::FsrEasuRcas);
+  const bool rcas = easuResize && deliveryFilter_ == (int)ScaleFilter::FsrEasuRcas &&
+                    deliverySharpen_ > 0.0f;
 
   ScaleParams sc = {};
   sc.srcSize[0] = (float)passes_->intermediateWidth();
   sc.srcSize[1] = (float)passes_->intermediateHeight();
   sc.dstSize[0] = (float)width;
   sc.dstSize[1] = (float)height;
+  if (easuResize) {
+    PopulateFsrEasuConstants(sc.srcSize[0], sc.srcSize[1], sc.dstSize[0], sc.dstSize[1],
+                             sc.easuCon);
+  }
   // At one to one nearest is exact, and it is the only filter that cannot
   // invent anything. When the size does change, the picture gets the same
   // filter the window would have used -- that is the whole point of the
   // setting reaching this far. Shrinking for the recording takes a tent as
   // wide as the shrink: the window's filters look at four pixels, and from
   // 1440 lines to 720 that would skip half of them and alias.
-  sc.filter = own ? kShrinkFilter : deliveryResize() ? (int32_t)deliveryFilter_ : 0;
+  const int deliveryFilter = deliveryFilter_ == (int)ScaleFilter::FsrEasuRcas
+                                 ? (int)ScaleFilter::FsrEasu
+                                 : deliveryFilter_;
+  sc.filter = own ? kShrinkFilter : deliveryResize() ? deliveryFilter : 0;
   // All of these belong to the display rather than to the picture. Scanlines
   // and the mask especially: they are drawn for a particular size on a
   // particular screen, and baking them into a file would put the gaps in the
@@ -299,7 +312,24 @@ bool VideoRenderer::RenderDelivery(PassImage target) {
   sc.compareAxis = compareAxis_;
   sc.rotation = rotation_;
 
-  return passes_->Deliver(target, width, height, sc);
+  if (!rcas) return passes_->Deliver(target, width, height, sc);
+
+  ScaleParams easu = sc;
+  easu.filter = (int32_t)ScaleFilter::FsrEasu;
+  easu.passthrough = 1;
+  easu.procAmp = 0;
+  easu.compareSplit = -1.0f;
+  const PassImage scratch = PassImage::FsrScratchHalf;
+  if (!passes_->Deliver(scratch, width, height, easu)) return passes_->Deliver(target, width, height, sc);
+
+  const ScaleParams easuFallback = sc;
+  sc.srcSize[0] = sc.dstSize[0];
+  sc.srcSize[1] = sc.dstSize[1];
+  sc.filter = kRcasFilter;
+  sc.sharpen = 0.0f;
+  PopulateFsrRcasConstants(deliverySharpen_, sc.rcasCon);
+  if (passes_->DeliverRcas(scratch, target, width, height, sc)) return true;
+  return passes_->Deliver(target, width, height, easuFallback);
 }
 
 // ----------------------------------------------------------------- uploading
@@ -2970,6 +3000,7 @@ void VideoRenderer::ComputeDeliverySize(const ImageSettings& image) {
   deliveryWidth_ = outputWidth_;
   deliveryHeight_ = outputHeight_;
   deliveryFilter_ = (int)image.filter;
+  deliverySharpen_ = Clamp(image.sharpen, 0.0f, 1.0f);
 
   deliveryBrightness_ = Clamp(image.brightness, -1.0f, 1.0f);
   deliveryContrast_ = Clamp(image.contrast, 0.0f, 2.0f);
@@ -3362,6 +3393,10 @@ void VideoRenderer::Draw(const ImageSettings& image, int fieldIndex, bool toScre
   sc.dstSize[0] = (float)dstW;
   sc.dstSize[1] = (float)dstH;
   sc.filter = (int32_t)image.filter;
+  if (image.filter == ScaleFilter::FsrEasu || image.filter == ScaleFilter::FsrEasuRcas) {
+    PopulateFsrEasuConstants(sc.srcSize[0], sc.srcSize[1], sc.dstSize[0], sc.dstSize[1],
+                             sc.easuCon);
+  }
   sc.sharpen = Clamp(image.sharpen, 0.0f, 1.0f);
   sc.scanlines = Clamp(image.scanlines, 0.0f, 1.0f);
   sc.mask = (int32_t)Clamp(image.mask, 0, 2);
@@ -3483,6 +3518,40 @@ void VideoRenderer::Draw(const ImageSettings& image, int fieldIndex, bool toScre
     passes_->RebuildGrid(sc, std::max(1, (int)std::lround(pitch)), kStages,
                          (int)std::size(kStages));
     sc.grid[3] = 0;
+  }
+  if (image.filter == ScaleFilter::FsrEasuRcas) {
+    const float sharpness = Clamp(image.sharpen, 0.0f, 1.0f);
+    if (sharpness > 0.0f) {
+      ScaleParams easu = sc;
+      easu.filter = (int32_t)ScaleFilter::FsrEasu;
+      easu.sharpen = 0.0f;
+      easu.passthrough = 1;
+      easu.outputHdr = 0;
+      easu.procAmp = 0;
+      easu.scanlines = 0.0f;
+      easu.mask = 0;
+      easu.maskStrength = 0.0f;
+      easu.compareSplit = -1.0f;
+      const PassImage scratch = PassImage::FsrScratchHalf;
+      if (passes_->Deliver(scratch, dstW, dstH, easu)) {
+        sc.srcSize[0] = (float)dstW;
+        sc.srcSize[1] = (float)dstH;
+        sc.filter = kRcasFilter;
+        sc.sharpen = 0.0f;
+        sc.nativeSpan = 0.0f;
+        sc.nativeOffset = 0.0f;
+        sc.nativeKernel[0] = sc.nativeKernel[1] = sc.nativeKernel[2] = sc.nativeKernel[3] = 0.0f;
+        sc.nativeKernel[4] = sc.nativeKernel[5] = sc.nativeKernel[6] = sc.nativeKernel[7] = 0.0f;
+        sc.grid[0] = sc.grid[1] = sc.grid[2] = sc.grid[3] = 0;
+        PopulateFsrRcasConstants(sharpness, sc.rcasCon);
+        passes_->ScaleToScreen(sc, videoRect_.left, videoRect_.top, dstW, dstH);
+        return;
+      }
+    }
+    // At zero sharpness (or if the reusable scratch target cannot be made),
+    // EASU remains available and no second pass or generic sharpen is run.
+    sc.filter = (int32_t)ScaleFilter::FsrEasu;
+    sc.sharpen = 0.0f;
   }
   passes_->ScaleToScreen(sc, videoRect_.left, videoRect_.top, dstW, dstH);
 }

@@ -2031,7 +2031,7 @@ void SettingsWindow::DrawImageTab() {
   Anchor("scaling");
   int filter = (int)img.filter;
   ImGui::SetNextItemWidth(-260.0f);
-  if (ComboEnum(T("Filter", "Filter"), &filter, 5, ScaleFilterName, ScaleFilterHelp)) {
+  if (ComboEnum(T("Filter", "Filter"), &filter, 8, ScaleFilterName, ScaleFilterHelp)) {
     img.filter = (ScaleFilter)filter;
   }
   Anchor("filter");
@@ -2045,12 +2045,17 @@ void SettingsWindow::DrawImageTab() {
   }
 
   ImGui::SetNextItemWidth(-260.0f);
-  ImGui::SliderFloat(T("Schärfen", "Sharpen"), &img.sharpen, 0.0f, 1.0f, "%.2f");
+  const bool rcas = img.filter == ScaleFilter::FsrEasuRcas;
+  ImGui::SliderFloat(rcas ? T("RCAS-Schärfen", "RCAS Sharpness")
+                          : T("Schärfen", "Sharpen"),
+                     &img.sharpen, 0.0f, 1.0f, "%.2f");
   Anchor("sharpen");
   ResetOnRightClick(img.sharpen, kImage.sharpen);
   ImGui::SameLine();
-  HelpMarker(T("Hebt Kanten nach der Skalierung an. 0 schaltet es ab.",
-               "Lifts edges after scaling. 0 turns it off."));
+  HelpMarker(rcas ? T("Steuert AMD RCAS nach EASU. 0 deaktiviert RCAS.",
+                      "Controls AMD RCAS after EASU. 0 disables RCAS.")
+                  : T("Hebt Kanten nach der Skalierung an. 0 schaltet es ab.",
+                      "Lifts edges after scaling. 0 turns it off."));
 
   int aspect = (int)img.aspect;
   ImGui::SetNextItemWidth(-260.0f);

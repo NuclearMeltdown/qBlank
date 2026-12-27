@@ -595,6 +595,7 @@ class VideoRenderer {
   bool recordScaled_ = false;
   float scanlineRoom_ = 0.0f;
   int deliveryFilter_ = 0;
+  float deliverySharpen_ = 0.0f;
   // The picture controls, cached from the same place and for the same reason.
   // Kept in radians already, because the shader wants them that way and Draw is
   // the one place that runs per frame anyway.
