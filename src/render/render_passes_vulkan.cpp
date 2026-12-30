@@ -138,6 +138,8 @@ class VulkanPasses : public RenderPasses {
                        int outHeight, int historyWrite) override;
   void ScaleToScreen(const ScaleParams& params, int x, int y, int width, int height) override;
   bool Deliver(PassImage target, int width, int height, const ScaleParams& params) override;
+  bool DeliverRcas(PassImage source, PassImage target, int width, int height,
+                   const ScaleParams& params) override;
   void RebuildGrid(const ScaleParams& params, int rowsPerLine, const int* stages,
                    int count) override;
   bool BeginUiLayer(int width, int height) override;
@@ -1358,7 +1360,11 @@ void VulkanPasses::ScaleToScreen(const ScaleParams& params, int x, int y, int wi
   ScaleCB sc = {};
   sc.params = params;
   UseGrid(&sc.params);
-  VulkanImage* source[2] = {&intermediate_, sc.params.grid[1] > 0 ? &grid_[0] : nullptr};
+  const bool rcas = params.filter == kRcasFilter;
+  const PassImage scratch = PassImage::FsrScratchHalf;
+  VulkanImage* input = rcas ? &delivery_[DeliveryIndex(scratch)] : &intermediate_;
+  if (!*input) return;
+  VulkanImage* source[2] = {input, !rcas && sc.params.grid[1] > 0 ? &grid_[0] : nullptr};
   Draw(fsScale_, vk_->backBuffer(), x, y, width, height, source, 2, &sc, sizeof(sc));
 }
 
@@ -1371,6 +1377,22 @@ bool VulkanPasses::Deliver(PassImage target, int width, int height, const ScaleP
   VulkanImage* source[2] = {&intermediate_, sc.params.grid[1] > 0 ? &grid_[0] : nullptr};
   VulkanImage* image = &delivery_[DeliveryIndex(target)];
   Draw(fsScale_, image, 0, 0, image->width, image->height, source, 2, &sc, sizeof(sc));
+  return true;
+}
+
+bool VulkanPasses::DeliverRcas(PassImage source, PassImage target, int width, int height,
+                               const ScaleParams& params) {
+  if (!vk_ || !intermediate_ || source == target || !EnsureDelivery(width, height, target)) {
+    return false;
+  }
+  VulkanImage* input = &delivery_[DeliveryIndex(source)];
+  VulkanImage* output = &delivery_[DeliveryIndex(target)];
+  if (!*input) return false;
+  ScaleCB sc = {};
+  sc.params = params;
+  UseGrid(&sc.params);
+  VulkanImage* sources[2] = {input, nullptr};
+  Draw(fsScale_, output, 0, 0, output->width, output->height, sources, 2, &sc, sizeof(sc));
   return true;
 }
 

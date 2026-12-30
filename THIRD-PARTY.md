@@ -11,9 +11,6 @@ copyright notice must be preserved in any redistribution. MIT places no
 condition the GPL does not already meet, so the combined work is distributed
 under the GPL while Dear ImGui keeps its own notice and its own terms.
 
-This is the only third-party code linked into the executable beyond what
-Windows itself provides.
-
 **FFmpeg headers** — `third_party/ffmpeg/include` — the public headers of
 libavcodec, libavformat, libavutil and libswresample from FFmpeg 9.0,
 unchanged, GNU Lesser General Public License 2.1 or later; the notices are in
@@ -21,7 +18,17 @@ the files. They describe the libraries below and contain no code that ends up
 in the executable beyond inline helpers. LGPL 2.1 or later is compatible with
 GPL 3.
 
+**AMD FidelityFX FSR 1** — [GPUOpen-Effects/FidelityFX-FSR](https://github.com/GPUOpen-Effects/FidelityFX-FSR),
+vendored as `third_party/amd_fsr1/ffx_a.h` and
+`third_party/amd_fsr1/ffx_fsr1.h` — AMD's shader portability layer and FSR 1
+reference implementation, including EASU. Both files retain their upstream
+copyright and MIT license notices. The EASU shader is compiled into the shared
+scale shader for Direct3D 11 and Vulkan; RCAS uses the same reference header in
+a second pass after EASU.
+
 ## Not bundled
+
+**NVIDIA Image Scaling, Anime4K and Real-ESRGAN** are not bundled or integrated.
 
 **FFmpeg libraries** are not shipped. Where they are used — recording,
 remuxing and writing AVIF — qBlank loads `avcodec`, `avformat`, `avutil` and

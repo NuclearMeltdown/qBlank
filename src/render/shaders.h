@@ -2367,11 +2367,18 @@ Texture2D<float4> texSrc : register(t0);
 SamplerState sampPoint  : register(s0);
 SamplerState sampLinear : register(s1);
 
+#define A_GPU 1
+#define A_HLSL 1
+#define FSR_EASU_F 1
+#define FSR_RCAS_F 1
+#include "ffx_a.h"
+#include "ffx_fsr1.h"
+
 cbuffer ScaleCB : register(b0) {
   float2 gSrcSize;
   float2 gDstSize;
 
-  int    gFilter;   // 0 nearest, 1 bilinear, 2 bicubic, 3 lanczos3, 4 sharp bilinear, 5 shrink
+  int    gFilter;   // user filters 0..6; 8 is shrink and 9 is RCAS
   float  gSharpen;  // 0..1
   int    gTransfer;    // 0 the picture is display referred, otherwise it is linear light
   int    gOutputHdr;   // the swapchain is scRGB and wants linear light
@@ -2401,6 +2408,11 @@ cbuffer ScaleCB : register(b0) {
   int2   gPad;
   float4 gNativeKernel[2]; // see GridKernel; all zero = plain average
   int4   gGrid;            // see kGridPS; y > 0: the console pixels are in texBlocks
+  uint4  gEasuCon0;
+  uint4  gEasuCon1;
+  uint4  gEasuCon2;
+  uint4  gEasuCon3;
+  uint4  gRcasCon;
 };
 
 // One texel per console pixel and row, from kGridPS. Bound only while gGrid.y > 0.
@@ -2808,6 +2820,72 @@ float3 SrgbToLinear(float3 c) {
   return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
 }
 
+// EASU expects [0, 1] perceptual values. SRTM carries the linear HDR range
+// reversibly through that domain, including values above display white.
+float3 EasuLinearToSrgb(float3 c) {
+  c = max(c, 0.0);
+  FsrSrtmF(c);
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+float3 EasuSrgbToLinear(float3 c) {
+  c = saturate(c);
+  c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+  FsrSrtmInvF(c);
+  return c;
+}
+float4 EasuGather(float2 p, int channel) {
+#ifdef QBLANK_VULKAN
+  const float4 r = texSrc.GatherRed(sampPoint, p);
+  const float4 g = texSrc.GatherGreen(sampPoint, p);
+  const float4 b = texSrc.GatherBlue(sampPoint, p);
+  float4 c;
+  [unroll] for (int n = 0; n < 4; ++n) {
+    float3 encoded = gTransfer != 0 ? EasuLinearToSrgb(float3(r[n], g[n], b[n]))
+                                    : float3(r[n], g[n], b[n]);
+    c[n] = encoded[channel];
+  }
+#else
+  // Four exact point fetches reproduce the counter-clockwise GatherRed/Green/
+  // Blue result. This keeps the shared shader at ps_4_0 for D3D11 feature-level
+  // 10 devices, where the shader-model-5 Gather instruction is unavailable.
+  const float2 base = floor(p * gSrcSize - 0.5);
+  const float2 invSize = 1.0 / gSrcSize;
+  const float4 tl = texSrc.SampleLevel(sampPoint, (base + float2(0.5, 0.5)) * invSize, 0);
+  const float4 tr = texSrc.SampleLevel(sampPoint, (base + float2(1.5, 0.5)) * invSize, 0);
+  const float4 br = texSrc.SampleLevel(sampPoint, (base + float2(1.5, 1.5)) * invSize, 0);
+  const float4 bl = texSrc.SampleLevel(sampPoint, (base + float2(0.5, 1.5)) * invSize, 0);
+  float4 c;
+  float3 encoded = gTransfer != 0 ? EasuLinearToSrgb(bl.rgb) : bl.rgb;
+  c.x = encoded[channel];
+  encoded = gTransfer != 0 ? EasuLinearToSrgb(br.rgb) : br.rgb;
+  c.y = encoded[channel];
+  encoded = gTransfer != 0 ? EasuLinearToSrgb(tr.rgb) : tr.rgb;
+  c.z = encoded[channel];
+  encoded = gTransfer != 0 ? EasuLinearToSrgb(tl.rgb) : tl.rgb;
+  c.w = encoded[channel];
+#endif
+  return c;
+}
+AF4 FsrEasuRF(AF2 p) { return EasuGather(p, 0); }
+AF4 FsrEasuGF(AF2 p) { return EasuGather(p, 1); }
+AF4 FsrEasuBF(AF2 p) { return EasuGather(p, 2); }
+AF4 FsrRcasLoadF(ASU2 p) {
+  const int2 at = clamp((int2)p, int2(0, 0), (int2)gSrcSize - 1);
+  return texSrc.Load(int3(at, 0));
+}
+void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {
+  if (gTransfer != 0) {
+    float3 c = float3(r, g, b);
+    FsrSrtmF(c);
+    r = c.r;
+    g = c.g;
+    b = c.b;
+    r = r <= 0.0031308 ? r * 12.92 : 1.055 * pow(r, 1.0 / 2.4) - 0.055;
+    g = g <= 0.0031308 ? g * 12.92 : 1.055 * pow(g, 1.0 / 2.4) - 0.055;
+    b = b <= 0.0031308 ? b * 12.92 : 1.055 * pow(b, 1.0 / 2.4) - 0.055;
+  }
+}
+
 float3 ToneMapToSdr(float3 rgb) {
   // Tone map the brightness and carry the colour along, rather than running the
   // curve on each channel: doing it per channel pulls saturated highlights
@@ -2918,6 +2996,20 @@ float4 main(VSOut i) : SV_Target {
   } else if (gFilter == 3) {
     rgb = SampleLanczos(pos);
   } else if (gFilter == 5) {
+    if (raw || gDstSize.x < gSrcSize.x || gDstSize.y < gSrcSize.y) {
+      rgb = texSrc.SampleLevel(sampLinear, i.uv, 0).rgb;
+    } else {
+      FsrEasuF(rgb, (uint2)(i.uv * gDstSize), gEasuCon0, gEasuCon1, gEasuCon2, gEasuCon3);
+      if (gTransfer != 0) rgb = EasuSrgbToLinear(rgb);
+    }
+  } else if (gFilter == 9) {
+    if (raw) {
+      rgb = texSrc.SampleLevel(sampLinear, i.uv, 0).rgb;
+    } else {
+      FsrRcasF(rgb.r, rgb.g, rgb.b, (uint2)(i.uv * gDstSize), gRcasCon);
+      if (gTransfer != 0) rgb = EasuSrgbToLinear(rgb);
+    }
+  } else if (gFilter == 8) {
     rgb = SampleShrink(pos);
   } else {
     rgb = SampleSharpBilinear(pos);

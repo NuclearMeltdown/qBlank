@@ -74,8 +74,8 @@ to deliver.</p>
     </section>
 
     <section id="the-five-filters">
-      <h2>The five filters</h2>
-      <p><code>ScaleFilter</code> in <code>src/config.h</code>: <code>Nearest, Bilinear, Bicubic, Lanczos3, SharpBilinear</code>.</p>
+      <h2>The scaling filters</h2>
+      <p><code>ScaleFilter</code> in <code>src/config.h</code>: <code>Nearest, Bilinear, Bicubic, Lanczos3, SharpBilinear, CatmullRom, FsrEasu, FsrEasuRcas</code>.</p>
       <div class="tbl"><table>
 <tr><th>Filter</th><th>Taps</th><th>Notes</th></tr>
 <tr><td><strong>Nearest</strong></td><td>1</td><td>Point fetch. Exact pixels, hard edges, uneven pixel sizes at non-integer factors</td></tr>
@@ -83,6 +83,9 @@ to deliver.</p>
 <tr><td><strong>Bicubic</strong></td><td>4×4</td><td>Catmull-Rom, so it interpolates through its samples rather than approximating them</td></tr>
 <tr><td><strong>Lanczos3</strong></td><td>6×6</td><td>Sharpest of the resampling filters; slight ringing at hard edges</td></tr>
 <tr><td><strong>Sharp bilinear</strong></td><td>2×2</td><td>Nearest up to the integer factor, bilinear only across the remainder</td></tr>
+<tr><td><strong>Catmull-Rom</strong></td><td>4×4</td><td>Explicit name for the same interpolating kernel currently exposed as Bicubic</td></tr>
+<tr><td><strong>FSR 1 EASU</strong></td><td>12-tap adaptive</td><td>AMD's edge-adaptive spatial reconstruction, one scale pass, no RCAS</td></tr>
+<tr><td><strong>FSR 1 EASU + RCAS</strong></td><td>Two passes</td><td>EASU reconstruction, then AMD's contrast-adaptive sharpening</td></tr>
 </table></div>
       <p><strong>Catmull-Rom</strong> rather than Mitchell or B-spline: it passes through its control
 points, so a pixel that lands exactly on a source pixel comes back unchanged.
@@ -94,6 +97,47 @@ drawn twice as wide as others.</p>
       <p>Both Catmull-Rom and Lanczos3 are written as real loops with weights computed per
 tap, not as unrolled tap lists — for the same shader-compile reason as the
 composite filter's chroma loop.</p>
+      <p>The standalone Catmull-Rom choice is kept for compatibility with the requested
+filter list. It deliberately uses the same kernel as Bicubic, so selecting it
+does not add a render pass or change image quality.</p>
+      <h3 id="fsr1-easu">FSR 1 EASU</h3>
+      <p><code>FsrEasuF()</code> from AMD's FSR 1 reference shader runs in the existing
+scale pixel pass. qBlank supplies the reference gather callbacks, the integer
+destination pixel, and the four constant vectors produced by AMD's
+<code>FsrEasuCon()</code>. The callbacks reproduce AMD's counter-clockwise gather
+footprint with four point samples at texel centers. Clamp addressing handles the
+image edges. D3D11 feature levels 10 and 11 and Vulkan use this same fallback;
+there is no native-Gather fast path on feature level 11. That preserves the
+existing D3D11 feature-level 10 support, whose shader profile does not expose
+the Shader Model 5 gather instruction, at the cost of more texture instructions
+than native gather. The mode uses one GPU pass and allocates no per-frame GPU
+resources.</p>
+      <p>EASU estimates local edge direction and anisotropy from luminance gradients,
+then reconstructs each output pixel with its adaptive 12-tap filter. AMD's
+reference constants are populated from the actual source and destination sizes.
+For qBlank's linear HDR intermediate, gathered values are encoded to extended
+sRGB for EASU and decoded back afterward, preserving values above 1.0. SDR is
+already display referred and goes through the reference algorithm directly.
+The shader reads RGB and writes opaque output, matching the rest of qBlank's
+scale pass. EASU is spatial upscaling for ratios up to 4× in area.</p>
+      <h3 id="fsr1-rcas">EASU + RCAS</h3>
+      <p>The combined mode writes EASU into a reusable, full-output-size RGBA16F
+scratch image, then runs AMD's original <code>FsrRcasF()</code> over that image
+into the display target. The two passes use the same shader and existing scale
+pipeline; no CPU readback or per-frame allocation is involved. Scratch storage
+is recreated only when output dimensions change.</p>
+      <p>The existing 0.00–1.00 Sharpness slider maps directly to AMD's RCAS
+multiplier: the CPU passes <code>-log2(sharpness)</code> stops to AMD's
+<code>FsrRcasCon()</code>, whose shader multiplier is <code>exp2(-stops)</code>.
+At 0.00 RCAS is skipped and EASU runs alone. In this mode qBlank's separate
+sharpening filter is disabled, so the image is not sharpened twice.</p>
+      <p>For HDR, the half-float scratch carries linear values, including values
+above 1.0; RCAS encodes its neighbourhood to extended sRGB internally and
+decodes the result before the existing output transform. SDR values stay in
+their existing display-referred encoding. D3D11 and Vulkan use the same RCAS
+shader and the existing clamp-addressed sampler. Neither backend has been
+runtime-validated in the current build environment. NVIDIA Image Scaling,
+Anime4K and Real-ESRGAN remain unimplemented.</p>
     </section>
 
     <section id="the-native-pixel-grid">

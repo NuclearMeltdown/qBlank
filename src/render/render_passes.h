@@ -31,6 +31,7 @@
 // Vulkan build compiles it to SPIR-V with dxc (CMakeLists.txt).
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -63,13 +64,15 @@ enum class PassImage {
   DeliveryHalf,  // after deliver: linear light, square pixels
   Record,        // the same two at the recording's own size, when that is smaller
   RecordHalf,
+  FsrScratchHalf, // reusable high precision EASU result before RCAS
 };
 
-// The deliver targets, counted from Delivery, and which of them carry linear light.
-constexpr int kDeliveryTargets = 4;
+// The delivery targets and one reusable high precision EASU-to-RCAS scratch target.
+constexpr int kDeliveryTargets = 5;
 inline int DeliveryIndex(PassImage image) { return (int)image - (int)PassImage::Delivery; }
 inline bool HalfImage(PassImage image) {
-  return image == PassImage::DeliveryHalf || image == PassImage::RecordHalf;
+  return image == PassImage::DeliveryHalf || image == PassImage::RecordHalf ||
+         image == PassImage::FsrScratchHalf;
 }
 inline bool RecordImage(PassImage image) {
   return image == PassImage::Record || image == PassImage::RecordHalf;
@@ -77,7 +80,8 @@ inline bool RecordImage(PassImage image) {
 
 // ScaleParams::filter past the user's ScaleFilter: a tent as wide as the
 // shrink, for the recording's own size (kScalePS).
-constexpr int32_t kShrinkFilter = 5;
+constexpr int32_t kShrinkFilter = 8;
+constexpr int32_t kRcasFilter = 9;
 
 // One plane opened for writing. `rowPitch` is the backend's, not the source's.
 struct MappedPlane {
@@ -216,7 +220,14 @@ struct ScaleParams {
   // The backend's own (kGridPS): stage, console pixels across, rows per picture
   // line. Left at zero by the caller.
   int32_t grid[4];
+  // Official AMD FsrEasuCon constants, stored as their uint bit patterns.
+  uint32_t easuCon[4][4];
+  // Official AMD FsrRcasCon constants, stored as their uint bit patterns.
+  uint32_t rcasCon[4];
 };
+static_assert(offsetof(ScaleParams, easuCon) == 160 && offsetof(ScaleParams, rcasCon) == 224 &&
+                  sizeof(ScaleParams) == 240,
+              "ScaleParams must match the HLSL ScaleCB register layout");
 
 // The yuv pass, in the shader's order (kYuvPS). The picture comes out as one
 // image of width x YuvRows(layout, height): the luma rows, then the chroma
@@ -321,10 +332,14 @@ class RenderPasses {
                              int height) = 0;
 
   // deliver: the intermediate to square pixels at `width` x `height`, into
-  // `target`, one of the four past Intermediate. The half ones carry linear
+  // `target`. The half ones carry linear
   // light, which the PQ recording and the wide screenshot read; the others an
   // ordinary eight bit picture.
   virtual bool Deliver(PassImage target, int width, int height, const ScaleParams& params) = 0;
+
+  // RCAS: an already scaled scratch image into an existing delivery target.
+  virtual bool DeliverRcas(PassImage source, PassImage target, int width, int height,
+                           const ScaleParams& params) = 0;
 
   // The snapped picture's console pixels, worked out once from the
   // intermediate (kGridPS), for the scale and deliver passes after it that snap

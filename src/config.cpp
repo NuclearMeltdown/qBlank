@@ -44,9 +44,9 @@ const char* LanguageName(int i) {
 }
 
 const char* ScaleFilterName(int i) {
-  static const char* names[5] = {"Nearest Neighbor", "Bilinear", "Bicubic", "Lanczos3",
-                                 "Sharp Bilinear"};
-  return names[Pick(i, 5)];
+  static const char* names[7] = {"Nearest Neighbor", "Bilinear", "Bicubic", "Lanczos3",
+                                 "Sharp Bilinear", "FSR 1 EASU", "FSR 1 EASU + RCAS"};
+  return names[Pick(i, 7)];
 }
 
 const char* DeinterlaceName(int i) {
@@ -409,23 +409,27 @@ const char* OsdCornerName(int i) {
 // Kept to a line or two on purpose: the label already says what it is, the
 // tooltip only has to say when you would want it.
 const char* ScaleFilterHelp(int i) {
-  static const char* de[5] = {
+  static const char* de[7] = {
       "Harte Pixelkanten. Retro-Konsolen, zusammen mit Integer-Skalierung.",
       "Weich und neutral. Standard für moderne Quellen.",
       "Catmull-Rom. Schärfer als bilinear, leichte Überschwinger an Kanten.",
       "Schärfste Wahl. Gut für HD, erzeugt bei Pixelgrafik Halos.",
       "Wie Nearest, aber ohne ungleich breite Pixel bei krummen Faktoren. Mit "
       "Quelle die Integer-Optik, bis zum Fensterrand.",
+      "AMD FidelityFX FSR 1 EASU: kantenadaptive Rekonstruktion in einem GPU-Pass. Ohne RCAS.",
+      "AMD EASU mit anschließendem RCAS. Die Schärfe nutzt den vorhandenen Regler.",
   };
-  static const char* en[5] = {
+  static const char* en[7] = {
       "Hard pixel edges. For retro consoles, paired with integer scaling.",
       "Soft and neutral. The default for modern sources.",
       "Catmull-Rom. Sharper than bilinear, slight overshoot at edges.",
       "Sharpest option. Good for HD, produces halos on pixel art.",
       "Like nearest, but without unevenly wide pixels at odd scale factors. "
       "With Source, the integer look all the way to the window edge.",
+      "AMD FidelityFX FSR 1 EASU: edge-adaptive reconstruction in one GPU pass. No RCAS.",
+      "AMD EASU followed by RCAS. Sharpness uses the existing slider.",
   };
-  i = Pick(i, 5);
+  i = Pick(i, 7);
   return T(de[i], en[i]);
 }
 
@@ -738,7 +742,13 @@ Profile ReadProfile(const json::Value& v) {
   p.capture.format = ReadFormat(c["format"]);
 
   const json::Value& i = v["image"];
-  p.image.filter = ReadEnum<ScaleFilter>(i, "filter", 5, ScaleFilter::Bilinear);
+  int filter = (int)i["filter"].AsNumber((int)ScaleFilter::Bilinear);
+  // Version 5 briefly persisted a duplicate Catmull-Rom entry at 5 and FSR
+  // at 6/7. Collapse the duplicate while preserving each FSR choice.
+  if (filter == 5) filter = (int)ScaleFilter::Bicubic;
+  else if (filter == 6) filter = (int)ScaleFilter::FsrEasu;
+  else if (filter == 7) filter = (int)ScaleFilter::FsrEasuRcas;
+  p.image.filter = (ScaleFilter)Clamp(filter, 0, 6);
   p.image.sharpen = (float)Clamp(i["sharpen"].AsNumber(0.0), 0.0, 1.0);
   p.image.brightness = (float)Clamp(i["brightness"].AsNumber(0.0), -1.0, 1.0);
   p.image.contrast = (float)Clamp(i["contrast"].AsNumber(1.0), 0.0, 2.0);

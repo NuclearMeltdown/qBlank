@@ -20,7 +20,15 @@ namespace cap {
 
 enum class Theme { Dark, Light, System };
 
-enum class ScaleFilter { Nearest, Bilinear, Bicubic, Lanczos3, SharpBilinear };
+enum class ScaleFilter {
+  Nearest,
+  Bilinear,
+  Bicubic,
+  Lanczos3,
+  SharpBilinear,
+  FsrEasu = 5,
+  FsrEasuRcas = 6,
+};
 
 // Which field of an interlaced frame is the earlier one. Analogue capture cards
 // routinely describe their format with a plain VIDEOINFOHEADER, which has no
