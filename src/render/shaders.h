@@ -2378,7 +2378,7 @@ cbuffer ScaleCB : register(b0) {
   float2 gSrcSize;
   float2 gDstSize;
 
-  int    gFilter;   // user filters 0..7; 8 is shrink and 9 is RCAS
+  int    gFilter;   // user filters 0..6; 8 is shrink and 9 is RCAS
   float  gSharpen;  // 0..1
   int    gTransfer;    // 0 the picture is display referred, otherwise it is linear light
   int    gOutputHdr;   // the swapchain is scRGB and wants linear light
@@ -2820,15 +2820,31 @@ float3 SrgbToLinear(float3 c) {
   return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
 }
 
-// EASU expects perceptually encoded values. qBlank's HDR intermediate is
-// linear light, so encode/decode it around EASU without clipping highlights.
-float4 EasuLinearToSrgb(float4 c) {
+// EASU expects [0, 1] perceptual values. SRTM carries the linear HDR range
+// reversibly through that domain, including values above display white.
+float3 EasuLinearToSrgb(float3 c) {
+  c = max(c, 0.0);
+  FsrSrtmF(c);
   return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 float3 EasuSrgbToLinear(float3 c) {
-  return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+  c = saturate(c);
+  c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+  FsrSrtmInvF(c);
+  return c;
 }
 float4 EasuGather(float2 p, int channel) {
+#ifdef QBLANK_VULKAN
+  const float4 r = texSrc.GatherRed(sampPoint, p);
+  const float4 g = texSrc.GatherGreen(sampPoint, p);
+  const float4 b = texSrc.GatherBlue(sampPoint, p);
+  float4 c;
+  [unroll] for (int n = 0; n < 4; ++n) {
+    float3 encoded = gTransfer != 0 ? EasuLinearToSrgb(float3(r[n], g[n], b[n]))
+                                    : float3(r[n], g[n], b[n]);
+    c[n] = encoded[channel];
+  }
+#else
   // Four exact point fetches reproduce the counter-clockwise GatherRed/Green/
   // Blue result. This keeps the shared shader at ps_4_0 for D3D11 feature-level
   // 10 devices, where the shader-model-5 Gather instruction is unavailable.
@@ -2838,8 +2854,17 @@ float4 EasuGather(float2 p, int channel) {
   const float4 tr = texSrc.SampleLevel(sampPoint, (base + float2(1.5, 0.5)) * invSize, 0);
   const float4 br = texSrc.SampleLevel(sampPoint, (base + float2(1.5, 1.5)) * invSize, 0);
   const float4 bl = texSrc.SampleLevel(sampPoint, (base + float2(0.5, 1.5)) * invSize, 0);
-  float4 c = float4(bl[channel], br[channel], tr[channel], tl[channel]);
-  return gTransfer != 0 ? EasuLinearToSrgb(c) : c;
+  float4 c;
+  float3 encoded = gTransfer != 0 ? EasuLinearToSrgb(bl.rgb) : bl.rgb;
+  c.x = encoded[channel];
+  encoded = gTransfer != 0 ? EasuLinearToSrgb(br.rgb) : br.rgb;
+  c.y = encoded[channel];
+  encoded = gTransfer != 0 ? EasuLinearToSrgb(tr.rgb) : tr.rgb;
+  c.z = encoded[channel];
+  encoded = gTransfer != 0 ? EasuLinearToSrgb(tl.rgb) : tl.rgb;
+  c.w = encoded[channel];
+#endif
+  return c;
 }
 AF4 FsrEasuRF(AF2 p) { return EasuGather(p, 0); }
 AF4 FsrEasuGF(AF2 p) { return EasuGather(p, 1); }
@@ -2850,6 +2875,11 @@ AF4 FsrRcasLoadF(ASU2 p) {
 }
 void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {
   if (gTransfer != 0) {
+    float3 c = float3(r, g, b);
+    FsrSrtmF(c);
+    r = c.r;
+    g = c.g;
+    b = c.b;
     r = r <= 0.0031308 ? r * 12.92 : 1.055 * pow(r, 1.0 / 2.4) - 0.055;
     g = g <= 0.0031308 ? g * 12.92 : 1.055 * pow(g, 1.0 / 2.4) - 0.055;
     b = b <= 0.0031308 ? b * 12.92 : 1.055 * pow(b, 1.0 / 2.4) - 0.055;
@@ -2961,13 +2991,17 @@ float4 main(VSOut i) : SV_Target {
     rgb = texSrc.SampleLevel(sampPoint, i.uv, 0).rgb;
   } else if (gFilter == 1) {
     rgb = texSrc.SampleLevel(sampLinear, i.uv, 0).rgb;
-  } else if (gFilter == 2 || gFilter == 5) {
+  } else if (gFilter == 2) {
     rgb = SampleBicubic(pos);
   } else if (gFilter == 3) {
     rgb = SampleLanczos(pos);
-  } else if (gFilter == 6) {
-    FsrEasuF(rgb, (uint2)(i.uv * gDstSize), gEasuCon0, gEasuCon1, gEasuCon2, gEasuCon3);
-    if (gTransfer != 0) rgb = EasuSrgbToLinear(rgb);
+  } else if (gFilter == 5) {
+    if (raw || gDstSize.x < gSrcSize.x || gDstSize.y < gSrcSize.y) {
+      rgb = texSrc.SampleLevel(sampLinear, i.uv, 0).rgb;
+    } else {
+      FsrEasuF(rgb, (uint2)(i.uv * gDstSize), gEasuCon0, gEasuCon1, gEasuCon2, gEasuCon3);
+      if (gTransfer != 0) rgb = EasuSrgbToLinear(rgb);
+    }
   } else if (gFilter == 9) {
     if (raw) {
       rgb = texSrc.SampleLevel(sampLinear, i.uv, 0).rgb;

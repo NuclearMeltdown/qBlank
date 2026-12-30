@@ -2031,7 +2031,7 @@ void SettingsWindow::DrawImageTab() {
   Anchor("scaling");
   int filter = (int)img.filter;
   ImGui::SetNextItemWidth(-260.0f);
-  if (ComboEnum(T("Filter", "Filter"), &filter, 8, ScaleFilterName, ScaleFilterHelp)) {
+  if (ComboEnum(T("Filter", "Filter"), &filter, 7, ScaleFilterName, ScaleFilterHelp)) {
     img.filter = (ScaleFilter)filter;
   }
   Anchor("filter");

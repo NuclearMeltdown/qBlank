@@ -250,8 +250,6 @@ bool VideoRenderer::RenderDelivery(PassImage target) {
   const bool easuResize = !own && deliveryResize() &&
                           (deliveryFilter_ == (int)ScaleFilter::FsrEasu ||
                            deliveryFilter_ == (int)ScaleFilter::FsrEasuRcas);
-  const bool rcas = easuResize && deliveryFilter_ == (int)ScaleFilter::FsrEasuRcas &&
-                    deliverySharpen_ > 0.0f;
 
   ScaleParams sc = {};
   sc.srcSize[0] = (float)passes_->intermediateWidth();
@@ -312,24 +310,7 @@ bool VideoRenderer::RenderDelivery(PassImage target) {
   sc.compareAxis = compareAxis_;
   sc.rotation = rotation_;
 
-  if (!rcas) return passes_->Deliver(target, width, height, sc);
-
-  ScaleParams easu = sc;
-  easu.filter = (int32_t)ScaleFilter::FsrEasu;
-  easu.passthrough = 1;
-  easu.procAmp = 0;
-  easu.compareSplit = -1.0f;
-  const PassImage scratch = PassImage::FsrScratchHalf;
-  if (!passes_->Deliver(scratch, width, height, easu)) return passes_->Deliver(target, width, height, sc);
-
-  const ScaleParams easuFallback = sc;
-  sc.srcSize[0] = sc.dstSize[0];
-  sc.srcSize[1] = sc.dstSize[1];
-  sc.filter = kRcasFilter;
-  sc.sharpen = 0.0f;
-  PopulateFsrRcasConstants(deliverySharpen_, sc.rcasCon);
-  if (passes_->DeliverRcas(scratch, target, width, height, sc)) return true;
-  return passes_->Deliver(target, width, height, easuFallback);
+  return passes_->Deliver(target, width, height, sc);
 }
 
 // ----------------------------------------------------------------- uploading
@@ -3000,7 +2981,6 @@ void VideoRenderer::ComputeDeliverySize(const ImageSettings& image) {
   deliveryWidth_ = outputWidth_;
   deliveryHeight_ = outputHeight_;
   deliveryFilter_ = (int)image.filter;
-  deliverySharpen_ = Clamp(image.sharpen, 0.0f, 1.0f);
 
   deliveryBrightness_ = Clamp(image.brightness, -1.0f, 1.0f);
   deliveryContrast_ = Clamp(image.contrast, 0.0f, 2.0f);
@@ -3520,7 +3500,7 @@ void VideoRenderer::Draw(const ImageSettings& image, int fieldIndex, bool toScre
     sc.grid[3] = 0;
   }
   if (image.filter == ScaleFilter::FsrEasuRcas) {
-    const float sharpness = Clamp(image.sharpen, 0.0f, 1.0f);
+    const float sharpness = sc.sharpen;
     if (sharpness > 0.0f) {
       ScaleParams easu = sc;
       easu.filter = (int32_t)ScaleFilter::FsrEasu;
@@ -3531,7 +3511,7 @@ void VideoRenderer::Draw(const ImageSettings& image, int fieldIndex, bool toScre
       easu.scanlines = 0.0f;
       easu.mask = 0;
       easu.maskStrength = 0.0f;
-      easu.compareSplit = -1.0f;
+      easu.compareSplit = compareSplit_;
       const PassImage scratch = PassImage::FsrScratchHalf;
       if (passes_->Deliver(scratch, dstW, dstH, easu)) {
         sc.srcSize[0] = (float)dstW;

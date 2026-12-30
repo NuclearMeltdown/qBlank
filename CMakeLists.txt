@@ -343,7 +343,7 @@ if(qblank_vulkan_ready)
   #                     as Vulkan bindings, so each kind gets its own range:
   #                     textures from 0, samplers from 32, buffers from 48 --
   #                     see src/render/render_passes_vulkan.cpp.
-  set(qblank_dxc_flags -spirv -HV 2018 -O3 -E main -fspv-target-env=vulkan1.1
+  set(qblank_dxc_flags -spirv -HV 2018 -O3 -E main -fspv-target-env=vulkan1.1 -D QBLANK_VULKAN=1
       -fvk-t-shift 0 0 -fvk-s-shift 32 0 -fvk-b-shift 48 0 -Wno-for-redefinition)
   set(spirv_files)
   set(spirv_names)

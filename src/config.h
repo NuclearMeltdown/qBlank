@@ -26,9 +26,8 @@ enum class ScaleFilter {
   Bicubic,
   Lanczos3,
   SharpBilinear,
-  CatmullRom,
-  FsrEasu,
-  FsrEasuRcas,
+  FsrEasu = 5,
+  FsrEasuRcas = 6,
 };
 
 // Which field of an interlaced frame is the earlier one. Analogue capture cards
@@ -464,7 +463,7 @@ struct CropForFormat {
 
 struct ImageSettings {
   ScaleFilter filter = ScaleFilter::Bilinear;
-  float sharpen = 0.25f;  // 0..1, contrast-adaptive sharpening applied after scaling
+  float sharpen = 0.0f;  // 0..1, contrast-adaptive sharpening applied after scaling
 
   // The four knobs every capture program has. Ours are in the shader rather
   // than on the card, and that is the whole point: the card's own set is
