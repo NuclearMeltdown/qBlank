@@ -40,6 +40,3 @@ compile_commands.json
 __pycache__/
 *.pyc
 
-# Project-local build tools downloaded for local builds; do not vendor binaries.
-/tools/ninja/
-/tools/cmake/
